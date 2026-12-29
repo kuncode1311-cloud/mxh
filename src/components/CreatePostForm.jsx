@@ -1,0 +1,438 @@
+import { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  CalendarDays,
+  Cpu,
+  Globe,
+  ImageOff,
+  ImagePlus,
+  Loader2,
+  MapPin,
+  MessageCircleHeart,
+  Send,
+  Smile,
+  Tag,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { currentUser, POST_TOPICS, samplePhotoPresets } from '../data/posts';
+import { USERS } from '../data/users';
+import { formatCoords } from '../utils/postHelpers';
+import MapView from './map/MapView';
+import CustomSelect from './ui/CustomSelect';
+
+// Cấu hình icon & màu cho từng chủ đề trong Select-Option
+const TOPIC_VISUALS = {
+  'Học tập': { icon: BookOpen, color: '#0d66d0', bg: '#e8f1ff' },
+  'Công nghệ': { icon: Cpu, color: '#6366f1', bg: '#eef2ff' },
+  'Chia sẻ': { icon: MessageCircleHeart, color: '#e11d48', bg: '#fff1f2' },
+  'Sự kiện': { icon: CalendarDays, color: '#d97706', bg: '#fef3c7' },
+};
+
+// Danh sách cảm xúc cho Select-Option kèm emoji
+const CAM_XUC_OPTIONS = [
+  { value: '', label: 'Không chọn cảm xúc', icon: Smile, color: '#64748b', bg: '#f1f5f9' },
+  { value: 'đang cảm thấy hào hứng 🚀', label: 'Hào hứng', emoji: '🚀' },
+  { value: 'đang chăm chỉ học bài 📚', label: 'Chăm chỉ', emoji: '📚' },
+  { value: 'đang cảm thấy sáng tạo ✨', label: 'Sáng tạo', emoji: '✨' },
+  { value: 'đang rất vui vẻ 😄', label: 'Vui vẻ', emoji: '😄' },
+  { value: 'đang rất tâm đắc 💡', label: 'Tâm đắc', emoji: '💡' },
+];
+
+// Form tạo bài viết dạng Popup Modal (Buổi 6 Validation + Buổi 8 async POST + Buổi 9 Mapbox + Custom Select)
+function CreatePostForm({
+  onAddPost,
+  onClose,
+  sending = false,
+  sendError = '',
+  initialLocation = null,
+  defaultUser = null,
+}) {
+  const initialUser = defaultUser || currentUser;
+  const [selectedUser, setSelectedUser] = useState(initialUser);
+  const [author, setAuthor] = useState(initialUser.name);
+  const [topic, setTopic] = useState(POST_TOPICS[0]);
+  const [privacy, setPrivacy] = useState('public');
+  const [feeling, setFeeling] = useState('');
+  const [content, setContent] = useState('');
+  const [selectedImage, setSelectedImage] = useState('');
+  const [location, setLocation] = useState(initialLocation);
+  const [showMapPicker, setShowMapPicker] = useState(false);
+  const [error, setError] = useState('');
+
+  // Chuẩn bị dữ liệu cho 4 Custom Select (có sẵn avatar / icon / thumbnail)
+  const userOptions = USERS.map((member) => ({
+    value: member.id,
+    label: member.name,
+    subLabel: member.role,
+    avatar: member.avatar,
+  }));
+
+  const topicOptions = POST_TOPICS.map((item) => ({
+    value: item,
+    label: item,
+    ...(TOPIC_VISUALS[item] || { icon: Tag, color: '#0d66d0', bg: '#e8f1ff' }),
+  }));
+
+  const photoOptions = [
+    {
+      value: '',
+      label: 'Không đính kèm ảnh',
+      icon: ImageOff,
+      color: '#64748b',
+      bg: '#f1f5f9',
+    },
+    ...samplePhotoPresets.map((preset) => ({
+      value: preset.url,
+      label: preset.label,
+      avatar: preset.url,
+      thumbShape: 'rounded',
+    })),
+  ];
+
+  // Đóng popup khi bấm phím Esc (không đóng khi đang gửi POST) và khóa cuộn nền phía sau
+  useEffect(() => {
+    function khiNhanPhim(e) {
+      if (e.key === 'Escape' && onClose && !sending) {
+        onClose();
+      }
+    }
+
+    const oldOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', khiNhanPhim);
+
+    return () => {
+      document.body.style.overflow = oldOverflow;
+      window.removeEventListener('keydown', khiNhanPhim);
+    };
+  }, [onClose, sending]);
+
+  // Xử lý gửi form đăng bài (async — Buổi 8 Bài 3 & Nâng cao B + Buổi 9 location)
+  async function handleSubmit(e) {
+    e.preventDefault();
+    if (sending) return;
+
+    const cleanAuthor = author.trim();
+    const cleanContent = content.trim();
+
+    // Kiểm tra hợp lệ (Validation — Buổi 6)
+    if (!cleanAuthor) {
+      setError('Vui lòng chọn người đăng bài.');
+      return;
+    }
+
+    if (!cleanContent) {
+      setError('Nội dung bài viết không được để trống.');
+      return;
+    }
+
+    if (cleanContent.length < 5) {
+      setError('Nội dung bài viết cần ít nhất 5 ký tự.');
+      return;
+    }
+
+    setError('');
+
+    const now = new Date();
+    const gio = String(now.getHours()).padStart(2, '0');
+    const phut = String(now.getMinutes()).padStart(2, '0');
+
+    const isSuccess = await onAddPost({
+      author: cleanAuthor,
+      avatar: selectedUser.avatar,
+      topic,
+      badge: selectedUser.role || 'Thành viên mới đăng',
+      time: `${gio}:${phut}`,
+      privacy,
+      feeling,
+      location: location || null,
+      content: cleanContent,
+      images: selectedImage ? [selectedImage] : [],
+    });
+
+    if (isSuccess !== false) {
+      setContent('');
+      setFeeling('');
+      setSelectedImage('');
+      setLocation(null);
+      setShowMapPicker(false);
+      setError('');
+      if (onClose) onClose();
+    }
+  }
+
+  const doDaiNoiDung = content.trim().length;
+
+  return (
+    <div
+      className="tk-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tk-create-post-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose && !sending) onClose();
+      }}
+    >
+      <form className="tk-modal-dialog" onSubmit={handleSubmit} noValidate>
+        {/* Tiêu đề popup */}
+        <div className="tk-modal-header">
+          <h3 id="tk-create-post-title">Tạo bài viết</h3>
+          {onClose && (
+            <button
+              type="button"
+              className="tk-modal-close"
+              onClick={onClose}
+              disabled={sending}
+              aria-label="Đóng biểu mẫu"
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+
+        {/* Nội dung form gọn gàng */}
+        <div className="tk-modal-body">
+          {/* Hàng chọn người đăng (Custom Select có Avatar + Vai trò) + Quyền riêng tư */}
+          <div className="tk-modal-top-author">
+            <div className="tk-author-select-col">
+              <CustomSelect
+                options={userOptions}
+                value={selectedUser.id}
+                disabled={sending}
+                ariaLabel="Chọn tài khoản người đăng"
+                onChange={(userId) => {
+                  const found = USERS.find((u) => u.id === userId);
+                  if (found) {
+                    setSelectedUser(found);
+                    setAuthor(found.name);
+                    if (error) setError('');
+                  }
+                }}
+              />
+            </div>
+
+            <button
+              type="button"
+              className="tk-privacy-toggle is-tall"
+              disabled={sending}
+              onClick={() =>
+                setPrivacy((prev) => (prev === 'public' ? 'friends' : 'public'))
+              }
+              title="Bấm để đổi đối tượng xem bài"
+            >
+              {privacy === 'public' ? (
+                <>
+                  <Globe size={14} />
+                  <span>Công khai</span>
+                </>
+              ) : (
+                <>
+                  <Users size={14} />
+                  <span>Bạn bè</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Khung soạn nội dung bài viết */}
+          <div className="tk-modal-editor">
+            <textarea
+              id="post-content"
+              rows={4}
+              value={content}
+              disabled={sending}
+              onChange={(e) => {
+                setContent(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder={`${selectedUser.name} ơi, bạn đang nghĩ gì thế?`}
+              autoFocus
+            />
+            <div className="tk-editor-foot">
+              <span className="tk-char-count">{doDaiNoiDung} ký tự</span>
+              {feeling && (
+                <span className="tk-long-post-hint">{feeling}</span>
+              )}
+              {!feeling && doDaiNoiDung > 120 && (
+                <span className="tk-long-post-hint">
+                  Bài dài · Tự có nút Xem thêm
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Xem trước ảnh đã chọn */}
+          {selectedImage && (
+            <div className="tk-modal-photo-preview">
+              <img src={selectedImage} alt="Ảnh đính kèm" />
+              <button
+                type="button"
+                className="tk-remove-photo-btn"
+                disabled={sending}
+                onClick={() => setSelectedImage('')}
+                aria-label="Gỡ ảnh"
+                title="Gỡ ảnh"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+
+          {/* Xem trước vị trí đã gắn */}
+          {location && (
+            <div className="tk-form-location-preview">
+              <div className="tk-form-location-info">
+                <MapPin size={15} />
+                <div>
+                  <strong>Vị trí đính kèm bài viết</strong>
+                  <span>
+                    {location.placeName
+                      ? `${location.placeName} (${formatCoords(location)})`
+                      : formatCoords(location)}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="tk-form-location-remove"
+                disabled={sending}
+                onClick={() => setLocation(null)}
+                title="Gỡ vị trí"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* Lưới 3 Custom Select gọn đẹp: Chủ đề, Cảm xúc, Ảnh minh họa + Vị trí Mapbox */}
+          <div className="tk-modal-options-box">
+            <div className="tk-select-grid">
+              <div className="tk-select-field">
+                <span className="tk-photo-label">
+                  <Tag size={13} />
+                  Chủ đề
+                </span>
+                <CustomSelect
+                  options={topicOptions}
+                  value={topic}
+                  onChange={setTopic}
+                  disabled={sending}
+                  compact
+                  ariaLabel="Chọn chủ đề bài viết"
+                />
+              </div>
+
+              <div className="tk-select-field">
+                <span className="tk-photo-label">
+                  <Smile size={13} />
+                  Cảm xúc
+                </span>
+                <CustomSelect
+                  options={CAM_XUC_OPTIONS}
+                  value={feeling}
+                  onChange={setFeeling}
+                  disabled={sending}
+                  compact
+                  ariaLabel="Chọn cảm xúc"
+                />
+              </div>
+
+              <div className="tk-select-field is-full">
+                <span className="tk-photo-label">
+                  <ImagePlus size={13} />
+                  Ảnh minh họa
+                </span>
+                <CustomSelect
+                  options={photoOptions}
+                  value={selectedImage}
+                  onChange={setSelectedImage}
+                  disabled={sending}
+                  compact
+                  ariaLabel="Chọn ảnh minh họa"
+                />
+              </div>
+            </div>
+
+            {/* Vị trí Mapbox */}
+            <div className="tk-option-group tk-option-divider">
+              <div className="tk-option-row-between">
+                <span className="tk-photo-label">
+                  <MapPin size={14} />
+                  Vị trí bài đăng (Mapbox)
+                </span>
+                <button
+                  type="button"
+                  disabled={sending}
+                  className={`tk-map-pick-toggle ${
+                    showMapPicker ? 'is-active' : ''
+                  }`}
+                  onClick={() => setShowMapPicker((v) => !v)}
+                >
+                  {showMapPicker
+                    ? 'Thu gọn bản đồ'
+                    : location
+                      ? 'Đổi vị trí trên bản đồ'
+                      : 'Chọn vị trí trên bản đồ'}
+                </button>
+              </div>
+
+              {showMapPicker && (
+                <div className="tk-form-map-picker">
+                  <MapView
+                    selectedLocation={location}
+                    onLocationChange={(loc) => setLocation(loc)}
+                    compact
+                    ariaLabel="Bản đồ chọn vị trí cho bài đăng"
+                  />
+                  <p className="tk-form-map-hint">
+                    Nhấn lên bản đồ hoặc tìm địa điểm để gắn vị trí cho bài đăng.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Trạng thái đang gửi bài viết lên REST API */}
+          {sending && (
+            <p className="tk-form-status" role="status">
+              <Loader2 size={15} className="tk-spin" />
+              <span>Đang gửi bài viết...</span>
+            </p>
+          )}
+
+          {/* Thông báo lỗi Validation hoặc lỗi POST API */}
+          {(error || sendError) && (
+            <p className="tk-form-error" role="alert">
+              ⚠️ {error || sendError}
+            </p>
+          )}
+        </div>
+
+        {/* Chân popup */}
+        <div className="tk-modal-footer">
+          <button
+            type="submit"
+            className="tk-submit-post-btn is-full"
+            disabled={sending}
+          >
+            {sending ? (
+              <>
+                <Loader2 size={16} className="tk-spin" />
+                <span>Đang gửi bài viết...</span>
+              </>
+            ) : (
+              <>
+                <Send size={16} />
+                <span>Đăng bài viết</span>
+              </>
+            )}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export default CreatePostForm;
